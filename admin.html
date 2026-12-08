@@ -1,0 +1,221 @@
+<!DOCTYPE html>
+<html lang="th">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex">
+<title>MAPPY GO! — Admin</title>
+<link href="https://fonts.googleapis.com/css2?family=Mitr:wght@400;500;600&family=Sarabun:wght@400;600&display=swap" rel="stylesheet">
+<style>
+:root{--cream:#fff6e3;--paper:#fffdf6;--wood:#7a4a28;--gold:#f6b93b;--pink:#f06a8a;--ink:#3b2412;--ok:#2e9e5b;--line:#e8d3a8}
+*{box-sizing:border-box}
+body{margin:0;font-family:'Sarabun',sans-serif;background:var(--cream);color:var(--ink)}
+h1,h2,h3,button,.tabs a{font-family:'Mitr',sans-serif}
+header{background:var(--wood);color:#fff;padding:.6rem 1rem;display:flex;gap:1rem;align-items:center;flex-wrap:wrap}
+header h1{font-size:1.2rem;margin:0;margin-right:auto}
+.tabs{display:flex;gap:.3rem;flex-wrap:wrap}
+.tabs a{color:#fff;text-decoration:none;padding:.3rem .9rem;border-radius:99px}
+.tabs a.on{background:var(--gold);color:var(--ink)}
+main{max-width:1150px;margin:auto;padding:1rem}
+.card{background:var(--paper);border:2px solid var(--line);border-radius:16px;padding:1rem;margin-bottom:1rem}
+button{border:0;border-radius:99px;padding:.4rem 1rem;background:var(--gold);color:var(--ink);cursor:pointer}
+button.pink{background:var(--pink);color:#fff}button.ok{background:var(--ok);color:#fff}button.ghost{background:#eee}
+input,select{font:inherit;padding:.35rem .5rem;border:2px solid var(--line);border-radius:10px;background:#fff;max-width:100%}
+table{width:100%;border-collapse:collapse}
+th,td{text-align:left;padding:.4rem .5rem;border-bottom:1px solid var(--line);vertical-align:middle}
+th{font-family:'Mitr';font-weight:500;font-size:.9rem}
+.wrap{overflow-x:auto}
+.num{width:5rem}.price{width:6rem}.nm{width:11rem}
+.msg{padding:.6rem 1rem;border-radius:12px;background:#fff3c4;margin-bottom:1rem}.msg.err{background:#ffe0e6}
+.item{border-top:2px dashed var(--line);padding:.7rem 0;display:flex;flex-wrap:wrap;gap:.6rem;align-items:center}
+.item.done{background:#eefaf1}
+.item label{display:grid;font-size:.85rem;gap:.1rem}
+.badge{font-size:.8rem;padding:.1rem .6rem;border-radius:99px;background:#eee}.badge.ok{background:var(--ok);color:#fff}
+[hidden]{display:none!important}
+</style>
+</head>
+<body>
+<header>
+  <h1>MAPPY GO! Admin</h1>
+  <nav class="tabs" id="tabs" hidden>
+    <a href="#orders">Order Management</a><a href="#maps">Maps &amp; Pricing</a>
+  </nav>
+  <button class="ghost" id="logout" hidden>ออกจากระบบ</button>
+</header>
+<main>
+  <div id="msg" class="msg" hidden role="status"></div>
+
+  <section id="login" class="card" style="max-width:380px;margin:2rem auto" hidden>
+    <h2>เข้าสู่ระบบแอดมิน</h2>
+    <form id="loginForm" style="display:grid;gap:.6rem">
+      <input name="email" type="email" placeholder="อีเมล" required autocomplete="username">
+      <input name="password" type="password" placeholder="รหัสผ่าน" required autocomplete="current-password">
+      <button class="pink">เข้าสู่ระบบ</button>
+    </form>
+  </section>
+
+  <section id="orders" hidden>
+    <div class="card">
+      <label>สถานะ <select id="statusFilter">
+        <option value="">ทั้งหมด</option><option value="pending">รอตรวจสอบ</option><option value="confirmed">ยืนยันแล้ว</option>
+        <option value="in_progress">กำลังเดินภารกิจ</option><option value="done">เสร็จสิ้น</option><option value="cancelled">ยกเลิก</option>
+      </select></label>
+      <button class="ghost" id="reload">รีเฟรช</button>
+    </div>
+    <div class="card wrap"><table><thead><tr>
+      <th>รหัส</th><th>ลูกค้า / ตัวละคร</th><th>ติดต่อ</th><th>บริการ</th><th>เซิร์ฟเวอร์</th><th>ยอด</th><th>สถานะ</th><th></th>
+    </tr></thead><tbody id="orderRows"></tbody></table></div>
+    <div id="detail" class="card" hidden></div>
+  </section>
+
+  <section id="maps" hidden>
+    <div class="msg">ลูกค้าจะเห็นแมพที่ติ๊ก “เปิด” และตั้งราคามากกว่า 0 เท่านั้น</div>
+    <div class="card wrap"><table><thead><tr>
+      <th>ลำดับ</th><th>ชื่อแมพ</th><th>ราคา (฿)</th><th>สำรวจหีบสมบัติ</th><th>Guardian Chest</th><th>หีบลึกลับ</th><th>เปิด</th><th></th>
+    </tr></thead><tbody id="mapRows"></tbody></table>
+    <p><button id="addMap">+ เพิ่มแมพ</button></p></div>
+  </section>
+</main>
+
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/dist/umd/supabase.min.js"></script>
+<script src="config.js"></script>
+<script>
+const C = window.MAPPY || {};
+const $ = s => document.querySelector(s);
+const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const baht = n => '฿' + Number(n).toLocaleString('th-TH');
+const ST = {pending:'รอตรวจสอบ',confirmed:'ยืนยันแล้ว',in_progress:'กำลังเดินภารกิจ',done:'เสร็จสิ้น',cancelled:'ยกเลิก'};
+const TYPES = [['explore','สำรวจหีบสมบัติ'],['guardian','Guardian Chest'],['mystery','หีบลึกลับ']];
+let sb, orders = [], openId = null;
+
+function say(t, err){ const m=$('#msg'); m.hidden=!t; m.textContent=t||''; m.className='msg'+(err?' err':''); }
+function show(view){
+  ['login','orders','maps'].forEach(v=>$('#'+v).hidden = v!==view);
+  document.querySelectorAll('#tabs a').forEach(a=>a.classList.toggle('on', a.getAttribute('href')==='#'+view));
+}
+
+async function init(){
+  if(!(C.SUPABASE_URL && C.SUPABASE_ANON_KEY && window.supabase)){
+    say('ยังไม่ได้ตั้งค่า Supabase ใน config.js — หน้าแอดมินต้องเชื่อมต่อฐานข้อมูลจึงจะใช้งานได้', true); return; }
+  sb = supabase.createClient(C.SUPABASE_URL, C.SUPABASE_ANON_KEY);
+  const {data:{session}} = await sb.auth.getSession();
+  session ? await enter() : show('login');
+}
+async function enter(){
+  const {data,error} = await sb.rpc('is_admin');
+  if(error || !data){ await sb.auth.signOut(); show('login'); say('บัญชีนี้ไม่มีสิทธิ์แอดมิน (เพิ่มอีเมลในตาราง admins)', true); return; }
+  say(''); $('#tabs').hidden = false; $('#logout').hidden = false;
+  route(); addEventListener('hashchange', route);
+}
+function route(){
+  const v = location.hash === '#maps' ? 'maps' : 'orders';
+  show(v); v === 'maps' ? loadMaps() : loadOrders();
+}
+$('#loginForm').addEventListener('submit', async e=>{
+  e.preventDefault(); const f=e.target;
+  const {error} = await sb.auth.signInWithPassword({email:f.email.value, password:f.password.value});
+  error ? say('อีเมลหรือรหัสผ่านไม่ถูกต้อง', true) : enter();
+});
+$('#logout').addEventListener('click', async ()=>{ await sb.auth.signOut(); location.reload(); });
+
+/* ---------- Orders ---------- */
+async function loadOrders(){
+  const {data,error} = await sb.from('orders')
+    .select('*, servers(name), services(name,type), order_items(*, maps(name,explore_total,guardian_total,mystery_total,sort))')
+    .order('created_at',{ascending:false}).limit(300);
+  if(error){ say('โหลดออเดอร์ไม่สำเร็จ: '+error.message, true); return; }
+  orders = data; renderOrders(); if(openId) renderDetail();
+}
+function renderOrders(){
+  const f = $('#statusFilter').value;
+  $('#orderRows').innerHTML = orders.filter(o=>!f||o.status===f).map(o=>`<tr>
+    <td><b>${esc(o.code)}</b></td><td>${esc(o.customer_name)}<br><small>${esc(o.ingame_name)}</small></td>
+    <td>${esc(o.contact)}</td><td>${esc(o.services?.name)}${o.services?.type==='box'?` (${o.qty} แมพ)`:` ×${o.qty}`}</td>
+    <td>${esc(o.servers?.name)}</td><td>${baht(o.total)}</td>
+    <td><select data-st="${o.id}">${Object.entries(ST).map(([k,v])=>`<option value="${k}" ${k===o.status?'selected':''}>${v}</option>`).join('')}</select></td>
+    <td><button data-open="${o.id}">เปิด</button></td></tr>`).join('') || '<tr><td colspan="8">ยังไม่มีออเดอร์</td></tr>';
+}
+async function setStatus(id, status){
+  const {error} = await sb.from('orders').update({status}).eq('id',id);
+  if(error) say('บันทึกสถานะไม่สำเร็จ: '+error.message, true);
+}
+function renderDetail(){
+  const o = orders.find(x=>x.id===openId), box = $('#detail');
+  if(!o){ box.hidden = true; return; }
+  const items = [...(o.order_items||[])].sort((a,b)=>(a.maps?.sort||0)-(b.maps?.sort||0));
+  box.hidden = false;
+  box.innerHTML = `<h3>${esc(o.code)} — ${esc(o.customer_name)} (${esc(o.ingame_name)}) • ${esc(o.servers?.name)}</h3>
+    <p>ติดต่อ: ${esc(o.contact)} • ยอดรวม ${baht(o.total)}${o.note?`<br>หมายเหตุ: ${esc(o.note)}`:''}</p>
+    ${items.length ? items.map(i=>`<div class="item ${i.completed?'done':''}" data-item="${i.id}">
+      <b style="min-width:9rem">${esc(i.maps?.name)} <span class="badge ${i.completed?'ok':''}">${i.completed?'เสร็จแล้ว':'กำลังทำ'}</span></b>
+      ${TYPES.map(([k,label])=>`<label>${label} (เป้า ${i.maps?.[k+'_total']??0})
+        <input class="num" type="number" min="0" data-f="${k}_done" value="${i[k+'_done']}"></label>`).join('')}
+      <button data-save="${i.id}">บันทึก</button>
+      ${i.completed?`<button class="ghost" data-reopen="${i.id}">เปิดงานใหม่</button>`:`<button class="ok" data-complete="${i.id}">Complete</button>`}
+    </div>`).join('') : '<p>ออเดอร์นี้ไม่มีรายการแมพ (เปลี่ยนสถานะได้ที่ตารางด้านบน)</p>'}`;
+}
+function readItem(id){
+  const row = document.querySelector(`[data-item="${id}"]`), v = {};
+  row.querySelectorAll('input[data-f]').forEach(i=>v[i.dataset.f] = Math.max(0, parseInt(i.value)||0));
+  return v;
+}
+async function saveItem(id, extra={}){
+  const o = orders.find(x=>x.id===openId);
+  const {error} = await sb.from('order_items').update({...readItem(id), ...extra}).eq('id',id);
+  if(error){ say('บันทึกไม่สำเร็จ: '+error.message, true); return; }
+  say('');
+  let next = null; // อัปเดตสถานะออเดอร์อัตโนมัติ
+  const {data} = await sb.from('order_items').select('completed').eq('order_id',o.id);
+  if(data.length && data.every(i=>i.completed)) next = 'done';
+  else if(['pending','confirmed','done'].includes(o.status)) next = 'in_progress';
+  if(next && next !== o.status) await setStatus(o.id, next);
+  await loadOrders();
+}
+
+document.addEventListener('click', e=>{
+  const t = e.target;
+  if(t.dataset.open){ openId = t.dataset.open; renderDetail(); $('#detail').scrollIntoView({behavior:'smooth'}); }
+  if(t.dataset.save) saveItem(t.dataset.save);
+  if(t.dataset.complete) saveItem(t.dataset.complete,{completed:true,completed_at:new Date().toISOString()});
+  if(t.dataset.reopen) saveItem(t.dataset.reopen,{completed:false,completed_at:null});
+  if(t.dataset.savemap) saveMap(t.dataset.savemap);
+});
+document.addEventListener('change', async e=>{
+  if(e.target.dataset.st){ await setStatus(e.target.dataset.st, e.target.value); loadOrders(); }
+  if(e.target.id==='statusFilter') renderOrders();
+});
+$('#reload').addEventListener('click', loadOrders);
+
+/* ---------- Maps & Pricing ---------- */
+let maps = [];
+async function loadMaps(){
+  const {data,error} = await sb.from('maps').select('*').order('sort').order('id');
+  if(error){ say('โหลดแมพไม่สำเร็จ: '+error.message, true); return; }
+  maps = data;
+  $('#mapRows').innerHTML = maps.map(m=>`<tr data-map="${m.id}">
+    <td><input class="num" type="number" data-m="sort" value="${m.sort}"></td>
+    <td><input class="nm" data-m="name" value="${esc(m.name)}"></td>
+    <td><input class="price" type="number" min="0" data-m="price" value="${m.price}"></td>
+    ${TYPES.map(([k])=>`<td><input class="num" type="number" min="0" data-m="${k}_total" value="${m[k+'_total']}"></td>`).join('')}
+    <td><input type="checkbox" data-m="active" ${m.active?'checked':''}></td>
+    <td><button data-savemap="${m.id}">บันทึก</button></td></tr>`).join('');
+}
+async function saveMap(id){
+  const row = document.querySelector(`[data-map="${id}"]`), v = {};
+  row.querySelectorAll('[data-m]').forEach(i=>{
+    const k = i.dataset.m;
+    v[k] = i.type==='checkbox' ? i.checked : i.type==='number' ? Math.max(0, +i.value||0) : i.value.trim();
+  });
+  if(!v.name){ say('กรุณาใส่ชื่อแมพ', true); return; }
+  const {error} = await sb.from('maps').update(v).eq('id',id);
+  error ? say('บันทึกไม่สำเร็จ: '+error.message, true) : say('บันทึกแมพ “'+v.name+'” แล้ว');
+}
+$('#addMap').addEventListener('click', async ()=>{
+  const {error} = await sb.from('maps').insert({name:'แมพใหม่', sort:(maps.at(-1)?.sort||0)+1});
+  error ? say('เพิ่มแมพไม่สำเร็จ: '+error.message, true) : loadMaps();
+});
+
+init();
+</script>
+</body>
+</html>
