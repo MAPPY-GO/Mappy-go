@@ -128,6 +128,19 @@ footer{text-align:center;padding:1.2rem;background:var(--wood);color:#fff;font-f
       <label id="qtyWrap">จำนวน<input name="qty" type="number" min="1" max="99" value="1" required></label>
       <div><div>ยอดรวม</div><div class="total" id="total">฿0</div></div>
     </div>
+    <fieldset id="loginBox"><legend>ให้ร้านเข้าดำเนินงานด้วยวิธีใด</legend>
+      <div class="maps">
+        <label class="mapopt"><input type="radio" name="login" value="qr" checked><span><b>Scan QR Code (แนะนำ)</b><small>ไม่ต้องกรอกข้อมูลใด ๆ</small></span></label>
+        <label class="mapopt"><input type="radio" name="login" value="account"><span><b>ให้ร้านล็อกอินด้วย Account</b><small>กรอก Account, รหัสผ่าน, รหัส 6 หลัก</small></span></label>
+      </div>
+      <div id="qrGuide" class="note" style="margin-top:.6rem"><b>เข้าสู่ระบบโดยการ Scan QR Code</b><br>ไม่ต้องกรอกข้อมูลใด ๆ หลังส่งออเดอร์ เพียงติดต่อร้านทาง LINE <b id="qLine"></b> หรือ <a id="qDc" target="_blank" rel="noopener">Discord ของร้าน</a> ร้านจะส่ง QR Code ให้คุณสแกนเข้าสู่ระบบเอง</div>
+      <div id="accFields" hidden style="display:grid;gap:.7rem;margin-top:.6rem">
+        <label>ชื่อ Account ที่ใช้เข้าสู่ระบบ<input name="acc" maxlength="100" autocomplete="off"></label>
+        <label>รหัสผ่าน<input name="pw" type="password" maxlength="100" autocomplete="new-password"></label>
+        <label>รหัส 6 หลัก<input name="pin" inputmode="numeric" pattern="[0-9]{6}" maxlength="6" autocomplete="off" placeholder="ตัวเลข 6 หลัก"></label>
+        <div class="note">ข้อมูลนี้ส่งแบบเข้ารหัสและเก็บเป็นความลับ ผู้ดูแลร้านเท่านั้นที่เปิดดูได้ และระบบจะลบทิ้งอัตโนมัติเมื่อออเดอร์เสร็จสิ้นหรือถูกยกเลิก แนะนำให้เปลี่ยนรหัสผ่านหลังงานเสร็จ</div>
+      </div>
+    </fieldset>
     <label>รายละเอียดเพิ่มเติม (แมพที่ต้องการ ฯลฯ)<textarea name="note" rows="3" maxlength="500"></textarea></label>
     <button class="btn pink" type="submit">ส่งคำสั่งซื้อ</button>
     <div id="orderMsg" role="status"></div>
@@ -213,13 +226,16 @@ function render(){
   $('#mapList').innerHTML = maps.length ? maps.map(m=>`<label class="mapopt"><input type="checkbox" value="${m.id}">
     <span>${esc(m.name)}<small>${chests(m)} กล่อง</small></span><b>${baht(m.price)}</b></label>`).join('')
     : '<p>ยังไม่เปิดให้เลือกแมพ กรุณาติดต่อร้าน</p>';
-  $('#cLine').textContent = C.LINE_ID || ''; $('#payInfo').textContent = C.PAYMENT_INFO ? '('+C.PAYMENT_INFO+')' : '';
+  $('#cLine').textContent = C.LINE_ID || ''; $('#qLine').textContent = C.LINE_ID || ''; $('#qDc').href = C.DISCORD_URL || '#'; $('#payInfo').textContent = C.PAYMENT_INFO ? '('+C.PAYMENT_INFO+')' : '';
   $('#cFb').href = C.FACEBOOK_URL || '#'; $('#cDc').href = C.DISCORD_URL || '#';
   calc();
 }
 const picked = () => [...document.querySelectorAll('#mapList input:checked')].map(i=>+i.value);
 function calc(){
   const f = $('#orderForm'), s = services.find(x=>x.id==f.service.value), box = s?.type==='box';
+  const acct = f.login.value==='account';
+  $('#accFields').hidden = !acct; $('#qrGuide').hidden = acct;
+  ['acc','pw','pin'].forEach(n=>f[n].required = acct);
   $('#mapBox').hidden = !box; $('#qtyWrap').hidden = box; f.qty.required = !box;
   const t = box ? picked().reduce((a,id)=>a+(maps.find(m=>m.id===id)?.price||0),0) : (s?.price||0)*(+f.qty.value||0);
   $('#total').textContent = baht(t);
@@ -235,12 +251,15 @@ $('#orderForm').addEventListener('submit', async e=>{
   const shownTotal = $('#total').textContent;
   const s = services.find(x=>x.id==f.service.value), box = s.type==='box', ids = picked();
   if(box && !ids.length){ msg.className='note err'; msg.textContent='กรุณาเลือกอย่างน้อย 1 แมพ'; return; }
+  const acct = f.login.value==='account';
+  if(acct && !/^\d{6}$/.test(f.pin.value)){ msg.className='note err'; msg.textContent='รหัส 6 หลักต้องเป็นตัวเลข 6 ตัว'; return; }
   btn.disabled = true; msg.className = 'note'; msg.textContent = 'กำลังส่งคำสั่งซื้อ...';
   try{
     let code;
     if(live){
       const {data,error} = await sb.rpc('create_order',{p_name:f.name.value,p_ingame:f.ingame.value,p_contact:f.contact.value,
-        p_server:+f.server.value,p_service:+f.service.value,p_qty:box?ids.length:+f.qty.value,p_note:f.note.value,p_maps:box?ids:[]});
+        p_server:+f.server.value,p_service:+f.service.value,p_qty:box?ids.length:+f.qty.value,p_note:f.note.value,p_maps:box?ids:[],
+        p_method:f.login.value,p_account:acct?f.acc.value:null,p_password:acct?f.pw.value:null,p_code:acct?f.pin.value:null});
       if(error) throw error; code = data;
     } else {
       code = 'MG-' + String(Object.keys(demoOrders).length+1).padStart(4,'0');
@@ -253,6 +272,8 @@ $('#orderForm').addEventListener('submit', async e=>{
     msg.innerHTML = `ส่งคำสั่งซื้อแล้ว! รหัสออเดอร์ของคุณคือ <b>${esc(code)}</b> กรุณาจดไว้<br>
       ขั้นต่อไป: โอนเงิน <b>${esc(shownTotal)}</b>${C.PAYMENT_INFO?' ('+esc(C.PAYMENT_INFO)+')':''} แล้วส่งสลิปพร้อมรหัสออเดอร์ทาง LINE ${esc(C.LINE_ID||'')} ร้านจะยืนยันการรับเงินให้ในหน้า My Orders`
       + (live?'':' <br><small>(โหมดตัวอย่าง: ยังไม่ได้บันทึกจริง)</small>');
+    msg.innerHTML += acct ? '<br>ร้านจะล็อกอินเข้าดำเนินงานตามข้อมูลที่คุณให้ไว้'
+      : '<br>ติดต่อร้านทาง LINE หรือ Discord เพื่อรับ QR Code สำหรับสแกนเข้าสู่ระบบ';
     f.reset(); calc();
   }catch(err){
     msg.className = 'note err'; msg.textContent = 'ส่งคำสั่งซื้อไม่สำเร็จ ตรวจสอบข้อมูลแล้วลองใหม่อีกครั้ง';

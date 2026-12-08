@@ -132,7 +132,7 @@ function renderOrders(){
   const f = $('#statusFilter').value, pf = $('#payFilter').value;
   $('#orderRows').innerHTML = orders.filter(o=>(!f||o.status===f)&&(!pf||o.payment_status===pf)).map(o=>`<tr>
     <td><b>${esc(o.code)}</b></td><td>${esc(o.customer_name)}<br><small>${esc(o.ingame_name)}</small></td>
-    <td>${esc(o.contact)}</td><td>${esc(o.services?.name)}${o.services?.type==='box'?` (${o.qty} แมพ)`:` ×${o.qty}`}</td>
+    <td>${esc(o.contact)}</td><td>${o.login_method==='account'?'🔑 ':'📱 '}${esc(o.services?.name)}${o.services?.type==='box'?` (${o.qty} แมพ)`:` ×${o.qty}`}</td>
     <td>${esc(o.servers?.name)}</td><td>${baht(o.total)}</td>
     <td><select data-pay="${o.id}" style="background:${o.payment_status==='paid'?'#d9f5e3':'#ffe9c4'}">${Object.entries(PAY).map(([k,v])=>`<option value="${k}" ${k===o.payment_status?'selected':''}>${v}</option>`).join('')}</select></td>
     <td><select data-st="${o.id}">${Object.entries(ST).map(([k,v])=>`<option value="${k}" ${k===o.status?'selected':''}>${v}</option>`).join('')}</select></td>
@@ -153,6 +153,8 @@ function renderDetail(){
   box.hidden = false;
   box.innerHTML = `<h3>${esc(o.code)} — ${esc(o.customer_name)} (${esc(o.ingame_name)}) • ${esc(o.servers?.name)}</h3>
     <p>ติดต่อ: ${esc(o.contact)} • ยอดรวม ${baht(o.total)} • ${PAY[o.payment_status]}${o.paid_at?' เมื่อ '+new Date(o.paid_at).toLocaleString('th-TH'):''}${o.note?`<br>หมายเหตุ: ${esc(o.note)}`:''}</p>
+    <p>วิธีเข้าดำเนินงาน: ${o.login_method==='account'?'🔑 ให้ร้านล็อกอินด้วย Account':'📱 Scan QR Code (ติดต่อลูกค้าทาง LINE/Discord)'}</p>
+    ${o.login_method==='account'?`<div class="msg"><button data-reveal="${o.id}">ดูข้อมูลล็อกอิน</button> <button class="ghost" data-purge="${o.id}">ลบข้อมูลล็อกอิน</button><div id="credOut"></div></div>`:''}
     ${items.length ? items.map(i=>`<div class="item ${i.completed?'done':''}" data-item="${i.id}">
       <b style="min-width:9rem">${esc(i.maps?.name)} <span class="badge ${i.completed?'ok':''}">${i.completed?'เสร็จแล้ว':'กำลังทำ'}</span></b>
       ${TYPES.map(([k,label])=>`<label>${label} (เป้า ${i.maps?.[k+'_total']??0})
@@ -179,9 +181,25 @@ async function saveItem(id, extra={}){
   await loadOrders();
 }
 
+async function revealCred(id){
+  const out = $('#credOut'); out.textContent = 'กำลังโหลด...';
+  const {data,error} = await sb.rpc('reveal_credentials',{p_order:id});
+  if(error){ out.textContent = 'เปิดดูไม่สำเร็จ: '+error.message; return; }
+  if(!data.length){ out.textContent = 'ไม่มีข้อมูลล็อกอิน (ถูกลบไปแล้วเมื่อออเดอร์เสร็จ/ยกเลิก หรือลบด้วยมือ)'; return; }
+  const c = data[0];
+  out.innerHTML = `<p>Account: <b>${esc(c.account)}</b><br>รหัสผ่าน: <b>${esc(c.password)}</b><br>รหัส 6 หลัก: <b>${esc(c.code)}</b></p><small>ข้อมูลจะซ่อนเองใน 60 วินาที • ระบบบันทึกทุกครั้งที่เปิดดู</small>`;
+  setTimeout(()=>{ if(out.isConnected) out.textContent = ''; }, 60000);
+}
+async function purgeCred(id){
+  if(!confirm('ลบข้อมูลล็อกอินของออเดอร์นี้ถาวร?')) return;
+  const {error} = await sb.rpc('purge_credentials',{p_order:id});
+  error ? say('ลบไม่สำเร็จ: '+error.message, true) : (say('ลบข้อมูลล็อกอินแล้ว'), $('#credOut').textContent = '');
+}
 document.addEventListener('click', e=>{
   const t = e.target;
   if(t.dataset.open){ openId = t.dataset.open; renderDetail(); $('#detail').scrollIntoView({behavior:'smooth'}); }
+  if(t.dataset.reveal) revealCred(t.dataset.reveal);
+  if(t.dataset.purge) purgeCred(t.dataset.purge);
   if(t.dataset.save) saveItem(t.dataset.save);
   if(t.dataset.complete) saveItem(t.dataset.complete,{completed:true,completed_at:new Date().toISOString()});
   if(t.dataset.reopen) saveItem(t.dataset.reopen,{completed:false,completed_at:null});
