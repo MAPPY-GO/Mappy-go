@@ -46,7 +46,7 @@ th{font-family:'Mitr';font-weight:500;font-size:.9rem}
 <header>
   <h1>MAPPY GO! Admin</h1>
   <nav class="tabs" id="tabs" hidden>
-    <a href="#dashboard">Dashboard</a><a href="#orders">Order Management</a><a href="#maps">Maps &amp; Pricing</a>
+    <a href="#dashboard">Dashboard</a><a href="#orders">Order Management</a><a href="#maps">Maps &amp; Pricing</a><a href="#services">Service &amp; Pricing</a><a href="#servers">Server Management</a>
   </nav>
   <button class="ghost" id="logout" hidden>ออกจากระบบ</button>
 </header>
@@ -93,6 +93,20 @@ th{font-family:'Mitr';font-weight:500;font-size:.9rem}
     </tr></thead><tbody id="mapRows"></tbody></table>
     <p><button id="addMap">+ เพิ่มแมพ</button></p></div>
   </section>
+  <section id="services" hidden>
+    <div class="msg">ลูกค้าจะเห็นเฉพาะบริการที่ติ๊ก “เปิด” • บริการเดินเก็บกล่อง (Box) ตั้งราคาเป็นรายแมพที่หน้า Maps &amp; Pricing • ไม่มีปุ่มลบ เพราะออเดอร์เก่าอ้างอิงอยู่ ให้ปิดแทน</div>
+    <div class="card wrap"><table><thead><tr>
+      <th>ประเภท</th><th>ชื่อบริการ</th><th>รายละเอียด</th><th>ราคา (฿)</th><th>หน่วย</th><th>เปิด</th><th></th>
+    </tr></thead><tbody id="svcRows"></tbody></table>
+    <p><button id="addSvc">+ เพิ่มบริการ (คิดราคาต่อหน่วย)</button></p></div>
+  </section>
+
+  <section id="servers" hidden>
+    <div class="msg">ลูกค้าเลือกได้เฉพาะเซิร์ฟเวอร์ที่ติ๊ก “เปิด” • ไม่มีปุ่มลบ เพราะออเดอร์เก่าอ้างอิงอยู่ ให้ปิดแทน</div>
+    <div class="card wrap"><table><thead><tr><th>ชื่อเซิร์ฟเวอร์</th><th>เปิด</th><th></th></tr></thead>
+    <tbody id="srvRows"></tbody></table>
+    <p><button id="addSrv">+ เพิ่มเซิร์ฟเวอร์</button></p></div>
+  </section>
 </main>
 
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/dist/umd/supabase.min.js"></script>
@@ -109,7 +123,7 @@ let sb, orders = [], openId = null;
 
 function say(t, err){ const m=$('#msg'); m.hidden=!t; m.textContent=t||''; m.className='msg'+(err?' err':''); }
 function show(view){
-  ['login','dashboard','orders','maps'].forEach(v=>$('#'+v).hidden = v!==view);
+  ['login','dashboard','orders','maps','services','servers'].forEach(v=>$('#'+v).hidden = v!==view);
   document.querySelectorAll('#tabs a').forEach(a=>a.classList.toggle('on', a.getAttribute('href')==='#'+view));
 }
 
@@ -127,8 +141,9 @@ async function enter(){
   route(); addEventListener('hashchange', route);
 }
 function route(){
-  const h = location.hash, v = h === '#maps' ? 'maps' : h === '#orders' ? 'orders' : 'dashboard';
-  show(v); v === 'maps' ? loadMaps() : v === 'orders' ? loadOrders() : loadDashboard();
+  const views = {dashboard:loadDashboard, orders:loadOrders, maps:loadMaps, services:loadServices, servers:loadServers};
+  const v = views[location.hash.slice(1)] ? location.hash.slice(1) : 'dashboard';
+  show(v); views[v]();
 }
 $('#loginForm').addEventListener('submit', async e=>{
   e.preventDefault(); const f=e.target;
@@ -274,6 +289,8 @@ document.addEventListener('click', e=>{
   if(t.dataset.complete) saveItem(t.dataset.complete,{completed:true,completed_at:new Date().toISOString()});
   if(t.dataset.reopen) saveItem(t.dataset.reopen,{completed:false,completed_at:null});
   if(t.dataset.savemap) saveMap(t.dataset.savemap);
+  if(t.dataset.savesvc) saveSvc(t.dataset.savesvc);
+  if(t.dataset.savesrv) saveSrv(t.dataset.savesrv);
 });
 document.addEventListener('change', async e=>{
   if(e.target.dataset.pay){ await setPay(e.target.dataset.pay, e.target.value); loadOrders(); }
@@ -310,6 +327,60 @@ async function saveMap(id){
 $('#addMap').addEventListener('click', async ()=>{
   const {error} = await sb.from('maps').insert({name:'แมพใหม่', sort:(maps.at(-1)?.sort||0)+1});
   error ? say('เพิ่มแมพไม่สำเร็จ: '+error.message, true) : loadMaps();
+});
+
+/* ---------- Service & Pricing ---------- */
+async function loadServices(){
+  const {data,error} = await sb.from('services').select('*').order('id');
+  if(error){ say('โหลดบริการไม่สำเร็จ: '+error.message, true); return; }
+  $('#svcRows').innerHTML = data.map(v=>`<tr data-svc="${v.id}">
+    <td>${v.type==='box'?'Box (ต่อแมพ)':'ต่อหน่วย'}</td>
+    <td><input class="nm" data-s="name" value="${esc(v.name)}"></td>
+    <td><input data-s="description" value="${esc(v.description)}" style="width:15rem"></td>
+    <td>${v.type==='box'?'<small>ตั้งที่ Maps &amp; Pricing</small>':`<input class="price" type="number" min="0" data-s="price" value="${v.price}">`}</td>
+    <td><input class="num" data-s="unit" value="${esc(v.unit)}"></td>
+    <td><input type="checkbox" data-s="active" ${v.active?'checked':''}></td>
+    <td><button data-savesvc="${v.id}">บันทึก</button></td></tr>`).join('');
+}
+function rowValues(row, attr){
+  const v = {};
+  row.querySelectorAll(`[data-${attr}]`).forEach(i=>{
+    const k = i.dataset[attr];
+    v[k] = i.type==='checkbox' ? i.checked : i.type==='number' ? Math.max(0, +i.value||0) : i.value.trim();
+  });
+  return v;
+}
+async function saveSvc(id){
+  const v = rowValues(document.querySelector(`[data-svc="${id}"]`), 's');
+  if(!v.name){ say('กรุณาใส่ชื่อบริการ', true); return; }
+  const {error} = await sb.from('services').update(v).eq('id',id);
+  error ? say('บันทึกไม่สำเร็จ: '+error.message, true) : say('บันทึกบริการ “'+v.name+'” แล้ว');
+}
+$('#addSvc').addEventListener('click', async ()=>{
+  const {error} = await sb.from('services').insert({type:'map', name:'บริการใหม่', description:'', price:0, unit:'ครั้ง', active:false});
+  error ? say('เพิ่มบริการไม่สำเร็จ: '+error.message, true) : loadServices();
+});
+
+/* ---------- Server Management ---------- */
+let srvMax = 0;
+async function loadServers(){
+  const {data,error} = await sb.from('servers').select('*').order('id');
+  if(error){ say('โหลดเซิร์ฟเวอร์ไม่สำเร็จ: '+error.message, true); return; }
+  srvMax = Math.max(0, ...data.map(x=>x.id));
+  $('#srvRows').innerHTML = data.map(v=>`<tr data-srv="${v.id}">
+    <td><input class="nm" data-v="name" value="${esc(v.name)}"></td>
+    <td><input type="checkbox" data-v="active" ${v.active?'checked':''}></td>
+    <td><button data-savesrv="${v.id}">บันทึก</button></td></tr>`).join('');
+}
+async function saveSrv(id){
+  const v = rowValues(document.querySelector(`[data-srv="${id}"]`), 'v');
+  if(!v.name){ say('กรุณาใส่ชื่อเซิร์ฟเวอร์', true); return; }
+  const {error} = await sb.from('servers').update(v).eq('id',id);
+  error ? say('บันทึกไม่สำเร็จ: '+error.message, true) : say('บันทึกเซิร์ฟเวอร์ “'+v.name+'” แล้ว');
+}
+$('#addSrv').addEventListener('click', async ()=>{
+  const {error} = await sb.from('servers').insert({name:'Server '+(srvMax+1), active:true});
+  error ? say('เพิ่มเซิร์ฟเวอร์ไม่สำเร็จ: '+error.message, true) : loadServers();
 });
 
 init();
