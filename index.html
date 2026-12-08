@@ -73,6 +73,7 @@ legend{font-weight:600;padding:0 .4rem}
 .item .tag{font-size:.85rem;padding:.1rem .6rem;border-radius:99px;background:#eee;margin-left:.4rem}
 .item .tag.ok{background:var(--ok);color:#fff}
 .item small{display:block;color:#6b4a2c}
+.pay{display:inline-block;padding:.1rem .7rem;border-radius:99px;background:#ffd9a0;font-size:.9rem}.pay.ok{background:var(--ok);color:#fff}
 footer{text-align:center;padding:1.2rem;background:var(--wood);color:#fff;font-family:'Mitr'}
 @media(max-width:720px){.hero,.row{grid-template-columns:1fr}.hero img{order:-1}}
 @media(prefers-reduced-motion:reduce){html{scroll-behavior:auto}}
@@ -149,7 +150,7 @@ footer{text-align:center;padding:1.2rem;background:var(--wood);color:#fff;font-f
     <li><b>เลือกบริการ</b> — ดูรายละเอียดและราคาที่หน้า Services</li>
     <li><b>กรอกแบบฟอร์ม</b> — ที่หน้า Order Quest ระบุเซิร์ฟเวอร์ ชื่อตัวละคร และจำนวน</li>
     <li><b>จดรหัสออเดอร์</b> — ระบบจะแสดงรหัส MG-xxxx หลังส่งคำสั่งซื้อ</li>
-    <li><b>ติดต่อร้านเพื่อชำระเงิน</b> — ส่งรหัสออเดอร์ให้ร้านทางช่องทางที่ระบุในหน้า Contact</li>
+    <li><b>โอนเงินและส่งสลิป</b> — โอนตามยอดรวม แล้วส่งสลิปพร้อมรหัสออเดอร์ทาง LINE <span id="payInfo"></span></li>
     <li><b>ติดตามสถานะ</b> — ตรวจสอบที่ My Orders ได้ตลอดจนงานเสร็จ</li>
   </ol>
 </section>
@@ -212,7 +213,7 @@ function render(){
   $('#mapList').innerHTML = maps.length ? maps.map(m=>`<label class="mapopt"><input type="checkbox" value="${m.id}">
     <span>${esc(m.name)}<small>${chests(m)} กล่อง</small></span><b>${baht(m.price)}</b></label>`).join('')
     : '<p>ยังไม่เปิดให้เลือกแมพ กรุณาติดต่อร้าน</p>';
-  $('#cLine').textContent = C.LINE_ID || '';
+  $('#cLine').textContent = C.LINE_ID || ''; $('#payInfo').textContent = C.PAYMENT_INFO ? '('+C.PAYMENT_INFO+')' : '';
   $('#cFb').href = C.FACEBOOK_URL || '#'; $('#cDc').href = C.DISCORD_URL || '#';
   calc();
 }
@@ -231,6 +232,7 @@ $('#orderForm').addEventListener('input', calc);
 $('#orderForm').addEventListener('submit', async e=>{
   e.preventDefault();
   const f = e.target, btn = f.querySelector('button'), msg = $('#orderMsg');
+  const shownTotal = $('#total').textContent;
   const s = services.find(x=>x.id==f.service.value), box = s.type==='box', ids = picked();
   if(box && !ids.length){ msg.className='note err'; msg.textContent='กรุณาเลือกอย่างน้อย 1 แมพ'; return; }
   btn.disabled = true; msg.className = 'note'; msg.textContent = 'กำลังส่งคำสั่งซื้อ...';
@@ -243,12 +245,13 @@ $('#orderForm').addEventListener('submit', async e=>{
     } else {
       code = 'MG-' + String(Object.keys(demoOrders).length+1).padStart(4,'0');
       const sel = ids.map(id=>maps.find(m=>m.id===id));
-      demoOrders[code] = {code,contact:f.contact.value.trim().toLowerCase(),status:'pending',service:s.name,
+      demoOrders[code] = {code,payment_status:'unpaid',contact:f.contact.value.trim().toLowerCase(),status:'pending',service:s.name,
         server:servers.find(x=>x.id==f.server.value).name,
         qty:box?ids.length:+f.qty.value, total:box?sel.reduce((a,m)=>a+m.price,0):s.price*f.qty.value,
         items:sel.map(m=>({name:m.name,price:m.price,explore_done:0,explore_total:m.explore_total,guardian_done:0,guardian_total:m.guardian_total,mystery_done:0,mystery_total:m.mystery_total,completed:false}))};
     }
-    msg.innerHTML = `ส่งคำสั่งซื้อแล้ว! รหัสออเดอร์ของคุณคือ <b>${esc(code)}</b> กรุณาจดไว้ แล้วติดต่อร้านเพื่อชำระเงิน`
+    msg.innerHTML = `ส่งคำสั่งซื้อแล้ว! รหัสออเดอร์ของคุณคือ <b>${esc(code)}</b> กรุณาจดไว้<br>
+      ขั้นต่อไป: โอนเงิน <b>${esc(shownTotal)}</b>${C.PAYMENT_INFO?' ('+esc(C.PAYMENT_INFO)+')':''} แล้วส่งสลิปพร้อมรหัสออเดอร์ทาง LINE ${esc(C.LINE_ID||'')} ร้านจะยืนยันการรับเงินให้ในหน้า My Orders`
       + (live?'':' <br><small>(โหมดตัวอย่าง: ยังไม่ได้บันทึกจริง)</small>');
     f.reset(); calc();
   }catch(err){
@@ -279,6 +282,7 @@ $('#trackForm').addEventListener('submit', async e=>{
   out.className = '';
   out.innerHTML = `<div class="card"><h3>${esc(o.code)}</h3>
     <p>${esc(o.service)} • ${esc(o.server)} • ${o.qty} ${items.length?'แมพ':'รายการ'} • ${baht(o.total)}</p>
+    <p>การชำระเงิน: <span class="pay ${o.payment_status==='paid'?'ok':''}">${o.payment_status==='paid'?'ชำระเงินแล้ว':'รอชำระเงิน / รอร้านยืนยันสลิป'}</span></p>
     <div class="track">${STATUS.map((s,i)=>`<span class="${i<idx?'done':i===idx?'cur':''}">${s[1]}</span>`).join('')}</div>
     ${items.map(itemHtml).join('')}</div>`;
 });
