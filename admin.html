@@ -31,6 +31,14 @@ th{font-family:'Mitr';font-weight:500;font-size:.9rem}
 .item.done{background:#eefaf1}
 .item label{display:grid;font-size:.85rem;gap:.1rem}
 .badge{font-size:.8rem;padding:.1rem .6rem;border-radius:99px;background:#eee}.badge.ok{background:var(--ok);color:#fff}
+.kpis{display:grid;grid-template-columns:repeat(auto-fit,minmax(190px,1fr));gap:.8rem;margin-bottom:1rem}
+.kpi{background:var(--paper);border:2px solid var(--line);border-radius:16px;padding:.8rem 1rem}
+.kpi small{color:#8a6a4a}.kpi b{display:block;font-family:'Mitr';font-size:1.7rem;line-height:1.2}
+.kpi.warn{border-color:var(--pink)}.kpi.good{border-color:var(--ok)}
+.bars{display:flex;align-items:flex-end;gap:.35rem;height:150px;padding-top:.5rem}
+.bars div{flex:1;display:flex;flex-direction:column;justify-content:flex-end;align-items:center;height:100%;font-size:.7rem}
+.bars i{display:block;width:100%;background:var(--gold);border-radius:6px 6px 0 0;min-height:2px}
+.cols{display:grid;grid-template-columns:repeat(auto-fit,minmax(300px,1fr));gap:1rem}
 [hidden]{display:none!important}
 </style>
 </head>
@@ -38,7 +46,7 @@ th{font-family:'Mitr';font-weight:500;font-size:.9rem}
 <header>
   <h1>MAPPY GO! Admin</h1>
   <nav class="tabs" id="tabs" hidden>
-    <a href="#orders">Order Management</a><a href="#maps">Maps &amp; Pricing</a>
+    <a href="#dashboard">Dashboard</a><a href="#orders">Order Management</a><a href="#maps">Maps &amp; Pricing</a>
   </nav>
   <button class="ghost" id="logout" hidden>ออกจากระบบ</button>
 </header>
@@ -52,6 +60,15 @@ th{font-family:'Mitr';font-weight:500;font-size:.9rem}
       <input name="password" type="password" placeholder="รหัสผ่าน" required autocomplete="current-password">
       <button class="pink">เข้าสู่ระบบ</button>
     </form>
+  </section>
+
+  <section id="dashboard" hidden>
+    <div class="card"><label>ช่วงเวลา <select id="period">
+      <option value="today">วันนี้</option><option value="7" selected>7 วันล่าสุด</option><option value="30">30 วันล่าสุด</option>
+      <option value="month">เดือนนี้</option><option value="all">ทั้งหมด</option></select></label>
+      <button class="ghost" id="dashReload">รีเฟรช</button></div>
+    <div id="kpis" class="kpis"></div>
+    <div class="cols" id="dashCols"></div>
   </section>
 
   <section id="orders" hidden>
@@ -92,7 +109,7 @@ let sb, orders = [], openId = null;
 
 function say(t, err){ const m=$('#msg'); m.hidden=!t; m.textContent=t||''; m.className='msg'+(err?' err':''); }
 function show(view){
-  ['login','orders','maps'].forEach(v=>$('#'+v).hidden = v!==view);
+  ['login','dashboard','orders','maps'].forEach(v=>$('#'+v).hidden = v!==view);
   document.querySelectorAll('#tabs a').forEach(a=>a.classList.toggle('on', a.getAttribute('href')==='#'+view));
 }
 
@@ -110,8 +127,8 @@ async function enter(){
   route(); addEventListener('hashchange', route);
 }
 function route(){
-  const v = location.hash === '#maps' ? 'maps' : 'orders';
-  show(v); v === 'maps' ? loadMaps() : loadOrders();
+  const h = location.hash, v = h === '#maps' ? 'maps' : h === '#orders' ? 'orders' : 'dashboard';
+  show(v); v === 'maps' ? loadMaps() : v === 'orders' ? loadOrders() : loadDashboard();
 }
 $('#loginForm').addEventListener('submit', async e=>{
   e.preventDefault(); const f=e.target;
@@ -119,6 +136,58 @@ $('#loginForm').addEventListener('submit', async e=>{
   error ? say('อีเมลหรือรหัสผ่านไม่ถูกต้อง', true) : enter();
 });
 $('#logout').addEventListener('click', async ()=>{ await sb.auth.signOut(); location.reload(); });
+
+/* ---------- Dashboard ---------- */
+let dash = [];
+const dayKey = d => { const x = new Date(d); return x.getFullYear()+'-'+String(x.getMonth()+1).padStart(2,'0')+'-'+String(x.getDate()).padStart(2,'0'); };
+async function loadDashboard(){
+  const {data,error} = await sb.from('orders')
+    .select('id,code,customer_name,status,payment_status,paid_at,total,created_at,updated_at,order_items(completed,maps(name))')
+    .order('created_at',{ascending:false}).limit(2000);
+  if(error){ say('โหลดแดชบอร์ดไม่สำเร็จ: '+error.message, true); return; }
+  dash = data; renderDash();
+}
+function renderDash(){
+  const p = $('#period').value, now = new Date(), y = now.getFullYear(), m = now.getMonth(), d = now.getDate();
+  const start = p==='today' ? new Date(y,m,d) : (p==='7'||p==='30') ? new Date(y,m,d-(+p-1)) : p==='month' ? new Date(y,m,1) : null;
+  const inP = t => !start || new Date(t) >= start;
+  const live = dash.filter(o=>o.status!=='cancelled');
+  const paidAt = o => o.paid_at || o.created_at;
+  const revenue = live.filter(o=>o.payment_status==='paid' && inP(paidAt(o))).reduce((a,o)=>a+Number(o.total),0);
+  const unpaid = live.filter(o=>o.payment_status!=='paid');
+  const unpaidSum = unpaid.reduce((a,o)=>a+Number(o.total),0);
+  const active = dash.filter(o=>['pending','confirmed','in_progress'].includes(o.status)).length;
+  $('#kpis').innerHTML = `
+    <div class="kpi good"><small>รายได้ (รับเงินแล้ว)</small><b>${baht(revenue)}</b></div>
+    <div class="kpi"><small>ออเดอร์ใหม่</small><b>${dash.filter(o=>inP(o.created_at)).length}</b></div>
+    <div class="kpi"><small>งานเสร็จสิ้น</small><b>${dash.filter(o=>o.status==='done' && inP(o.updated_at)).length}</b></div>
+    <div class="kpi"><small>งานค้างอยู่ (ทั้งหมด)</small><b>${active}</b></div>
+    <div class="kpi warn"><small>ค้างชำระ (ทั้งหมด)</small><b>${unpaid.length} <span style="font-size:1rem">รายการ</span></b><small>${baht(unpaidSum)}</small></div>`;
+
+  // รายได้รายวัน 14 วันล่าสุด
+  const days = Array.from({length:14},(_,i)=>new Date(y,m,d-13+i));
+  const sums = Object.fromEntries(days.map(x=>[dayKey(x),0]));
+  live.filter(o=>o.payment_status==='paid').forEach(o=>{ const k = dayKey(paidAt(o)); if(k in sums) sums[k] += Number(o.total); });
+  const max = Math.max(1, ...Object.values(sums));
+  const bars = days.map(x=>{ const v = sums[dayKey(x)]; return `<div title="${x.getDate()}/${x.getMonth()+1}: ${baht(v)}"><i style="height:${Math.round(v/max*100)}%"></i><span>${x.getDate()}</span></div>`; }).join('');
+
+  // สถานะ + แมพยอดนิยม ในช่วงเวลาที่เลือก
+  const inRange = dash.filter(o=>inP(o.created_at));
+  const byStatus = Object.entries(ST).map(([k,v])=>`<tr><td>${v}</td><td><b>${inRange.filter(o=>o.status===k).length}</b></td></tr>`).join('');
+  const cnt = {};
+  inRange.filter(o=>o.status!=='cancelled').forEach(o=>(o.order_items||[]).forEach(i=>{ const n = i.maps?.name; if(n) cnt[n] = (cnt[n]||0)+1; }));
+  const top = Object.entries(cnt).sort((a,b)=>b[1]-a[1]).slice(0,5)
+    .map(([n,c])=>`<tr><td>${esc(n)}</td><td><b>${c}</b> ครั้ง</td></tr>`).join('') || '<tr><td colspan="2">ยังไม่มีข้อมูล</td></tr>';
+  const pending = [...unpaid].reverse().slice(0,8)
+    .map(o=>`<tr><td><b>${esc(o.code)}</b></td><td>${esc(o.customer_name)}</td><td>${baht(o.total)}</td><td><button data-gopen="${o.id}">เปิด</button></td></tr>`).join('') || '<tr><td colspan="4">ไม่มีรายการค้างชำระ 🎉</td></tr>';
+
+  $('#dashCols').innerHTML = `
+    <div class="card"><h3>รายได้รายวัน (14 วันล่าสุด)</h3><div class="bars">${bars}</div></div>
+    <div class="card"><h3>ออเดอร์ตามสถานะ</h3><table>${byStatus}</table></div>
+    <div class="card"><h3>แมพยอดนิยม (Top 5)</h3><table>${top}</table></div>
+    <div class="card wrap"><h3>รอยืนยันการรับเงิน (เก่าสุดก่อน)</h3><table>${pending}</table></div>`;
+}
+$('#dashReload').addEventListener('click', loadDashboard);
 
 /* ---------- Orders ---------- */
 async function loadOrders(){
@@ -198,6 +267,7 @@ async function purgeCred(id){
 document.addEventListener('click', e=>{
   const t = e.target;
   if(t.dataset.open){ openId = t.dataset.open; renderDetail(); $('#detail').scrollIntoView({behavior:'smooth'}); }
+  if(t.dataset.gopen){ openId = t.dataset.gopen; location.hash = '#orders'; }
   if(t.dataset.reveal) revealCred(t.dataset.reveal);
   if(t.dataset.purge) purgeCred(t.dataset.purge);
   if(t.dataset.save) saveItem(t.dataset.save);
@@ -209,6 +279,7 @@ document.addEventListener('change', async e=>{
   if(e.target.dataset.pay){ await setPay(e.target.dataset.pay, e.target.value); loadOrders(); }
   if(e.target.dataset.st){ await setStatus(e.target.dataset.st, e.target.value); loadOrders(); }
   if(e.target.id==='statusFilter' || e.target.id==='payFilter') renderOrders();
+  if(e.target.id==='period') renderDash();
 });
 $('#reload').addEventListener('click', loadOrders);
 
